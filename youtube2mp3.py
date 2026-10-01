@@ -3,6 +3,9 @@ __author__ = 'Louis Volant'
 __version__ = 1.2
 
 TARGET_BITRATE = "160K"
+# Output bitrate floor (kbps). Values above 10 are treated as kbps and clamped
+# up to this minimum so a lossy source is not re-encoded at a lower rate.
+MIN_TARGET_BITRATE_KBPS = 160
 BASE_OUTPUT_FILENAME = "output.mp3"
 
 import argparse
@@ -50,11 +53,26 @@ def sanitize_filename(input_str):
 
 
 def normalize_audio_quality(audio_quality):
-    """Convert CLI values like 160K to yt-dlp preferredquality (160)."""
+    """Convert CLI values like 160K to yt-dlp preferredquality (160).
+
+    Values <= 10 are ffmpeg VBR quality presets (``-q:a``), not bitrates, and
+    are passed through untouched. Any explicit bitrate below
+    MIN_TARGET_BITRATE_KBPS is clamped up to it.
+    """
+    default = str(MIN_TARGET_BITRATE_KBPS)
     if audio_quality is None:
-        return "160"
+        return default
     value = str(audio_quality).strip().upper().rstrip("K")
-    return value or "160"
+    if not value:
+        return default
+    try:
+        numeric = float(value)
+    except ValueError:
+        return default
+    # <= 10 means a VBR quality preset, keep it as-is.
+    if numeric > 10 and numeric < MIN_TARGET_BITRATE_KBPS:
+        return default
+    return value
 
 
 def build_output_path(info, add_account_name=False, artist=None, video_ref=None):
@@ -232,7 +250,7 @@ def main(argv=None):
         "-q",
         "--audio_quality",
         default=TARGET_BITRATE,
-        help="The audio quality in kbps (default: 160K)",
+        help="The audio quality in kbps (default: 160K, minimum: 160K)",
     )
     parser.add_argument(
         "-a",

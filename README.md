@@ -58,7 +58,7 @@ python3 youtube2mp3.py -v YOUTUBE_ID
 | `-v` / `--video_id` | Video ID only |
 | `-a` / `--artist` | Prepend a manual artist name to the filename |
 | `-n` / `--add_account_name` | Prepend the YouTube channel name |
-| `-q` / `--audio_quality` | MP3 bitrate (default: `160K`) |
+| `-q` / `--audio_quality` | MP3 bitrate (default/minimum: `160K`) |
 | `-b` / `--background` | Start download in background and return immediately |
 
 ### Examples
@@ -120,5 +120,8 @@ Invalid filename characters are stripped/sanitized automatically.
 ## Notes
 
 - Default audio quality is `160K` MP3 (re-encoded from the best available audio).
+- The output bitrate is clamped to a `160K` minimum: an explicit `-q` value
+  below `160` kbps is raised to `160K`. Values above `10` are treated as kbps,
+  while values `<= 10` are passed to ffmpeg as VBR quality presets (`-q:a`).
 - Playlists are disabled (`noplaylist`).
 - When finished, leave the venv with `deactivate`.
