@@ -139,7 +139,7 @@ def find_youtube_url(query):
         return None
 
 
-def download_audio_with_script(youtube_url, song_title, artist, script_path, audio_quality='128K',
+def download_audio_with_script(youtube_url, song_title, artist, script_path, audio_quality='160K',
                                add_account_name=True):
     """
     Calls the youtube2mp3.py script to download audio.
@@ -227,7 +227,7 @@ def extract_text_from_images(folder_path):
                                 title,
                                 artist,
                                 youtube2mp3_script_path,
-                                audio_quality='128K',  # Or make this configurable
+                                audio_quality='160K',  # Or make this configurable
                                 add_account_name=True  # Or make this configurable
                             )
                         else:

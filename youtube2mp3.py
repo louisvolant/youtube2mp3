@@ -2,7 +2,7 @@
 __author__ = 'Louis Volant'
 __version__ = 1.2
 
-TARGET_BITRATE = "128K"
+TARGET_BITRATE = "160K"
 BASE_OUTPUT_FILENAME = "output.mp3"
 
 import argparse
@@ -50,11 +50,11 @@ def sanitize_filename(input_str):
 
 
 def normalize_audio_quality(audio_quality):
-    """Convert CLI values like 128K to yt-dlp preferredquality (128)."""
+    """Convert CLI values like 160K to yt-dlp preferredquality (160)."""
     if audio_quality is None:
-        return "128"
+        return "160"
     value = str(audio_quality).strip().upper().rstrip("K")
-    return value or "128"
+    return value or "160"
 
 
 def build_output_path(info, add_account_name=False, artist=None, video_ref=None):
@@ -231,8 +231,8 @@ def main(argv=None):
     parser.add_argument(
         "-q",
         "--audio_quality",
-        default="128K",
-        help="The audio quality in kbps (default: 128K)",
+        default=TARGET_BITRATE,
+        help="The audio quality in kbps (default: 160K)",
     )
     parser.add_argument(
         "-a",
