@@ -237,6 +237,34 @@ def _strip_background_flags(argv):
     return out
 
 
+# Options that take a value, and every flag we know about.
+_VALUE_OPTIONS = {"-u", "--url", "-v", "--video_id", "-q", "--audio_quality", "-a", "--artist"}
+_KNOWN_FLAGS = _VALUE_OPTIONS | {"-n", "--add_account_name", "-b", "--background", "-h", "--help"}
+
+
+def _normalize_dashed_values(argv):
+    """Allow option values that start with a dash (e.g. video IDs like ``-c9NX1NCp1s``).
+
+    argparse refuses to consume a token that looks like an option as another
+    option's value, which breaks IDs beginning with ``-``. We rewrite
+    ``-v -c9NX1NCp1s`` into ``-v=-c9NX1NCp1s`` (a form argparse accepts), but
+    only when the following token is not itself a known flag.
+    """
+    normalized = []
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg in _VALUE_OPTIONS and i + 1 < len(argv):
+            nxt = argv[i + 1]
+            if nxt.startswith("-") and nxt not in _KNOWN_FLAGS:
+                normalized.append(f"{arg}={nxt}")
+                i += 2
+                continue
+        normalized.append(arg)
+        i += 1
+    return normalized
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
 
@@ -271,7 +299,8 @@ def main(argv=None):
         help="Start download in background and return immediately",
     )
 
-    args = parser.parse_args(argv)
+    # Allow values starting with '-' (e.g. video ID "-c9NX1NCp1s").
+    args = parser.parse_args(_normalize_dashed_values(argv))
 
     if args.background:
         child_argv = _strip_background_flags(argv)

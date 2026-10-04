@@ -50,6 +50,12 @@ or with a bare video ID:
 python3 youtube2mp3.py -v YOUTUBE_ID
 ```
 
+Video IDs that start with a dash are supported as well:
+
+```bash
+python3 youtube2mp3.py -v "-c9NX1NCp1s" -n
+```
+
 ### Common options
 
 | Flag | Meaning |
@@ -124,4 +130,12 @@ Invalid filename characters are stripped/sanitized automatically.
   below `160` kbps is raised to `160K`. Values above `10` are treated as kbps,
   while values `<= 10` are passed to ffmpeg as VBR quality presets (`-q:a`).
 - Playlists are disabled (`noplaylist`).
+- Option values that start with `-` (e.g. a video ID like `-c9NX1NCp1s`) are
+  detected and passed through, so `-v "-c9NX1NCp1s"` works without quoting tricks.
 - When finished, leave the venv with `deactivate`.
+
+## Tests
+
+```bash
+python3 -m unittest test_youtube2mp3
+```
