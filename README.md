@@ -25,15 +25,16 @@ pip install -U yt-dlp
 python3 -m pip install -U --pre "yt-dlp[default]"
 ```
 
-## How it works (v1.2)
+## How it works (v1.3)
 
 The script uses the **yt-dlp Python API** in a single pass:
 
 1. One metadata extraction (`title`, `channel`, formats, …)
 2. Local filename build (no extra network calls)
 3. Download + MP3 conversion, **reusing** the same metadata
+4. Parallel batch downloads when passing multiple comma- or semicolon-separated IDs/URLs
 
-Chrome cookies are loaded once per run. This replaces the old design that
+Chrome cookies are loaded once per run (and shared across concurrent threads). This replaces the old design that
 spawned 2–3 separate `yt-dlp` CLI processes.
 
 ## How to execute
@@ -48,12 +49,29 @@ or with a bare video ID:
 
 ```bash
 python3 youtube2mp3.py -v YOUTUBE_ID
+# or directly as a positional argument:
+python3 youtube2mp3.py YOUTUBE_ID
 ```
 
 Video IDs that start with a dash are supported as well:
 
 ```bash
 python3 youtube2mp3.py -v "-c9NX1NCp1s" -n
+```
+
+### Multiple IDs or URLs (Parallel Batch Download)
+
+You can pass multiple IDs or URLs separated by commas (`,`) or semicolons (`;`) in quotes.
+They will be fetched concurrently in parallel, and any flags (like `-n`) apply to all items:
+
+```bash
+python3 youtube2mp3.py "id1,id2,id3;id4" -n
+```
+
+Or using `-v` / `-u`:
+
+```bash
+python3 youtube2mp3.py -v "id1,id2,id3;id4" -n
 ```
 
 ### Common options

@@ -1,6 +1,6 @@
 #!/usr/local/bin/python3
 __author__ = 'Louis Volant'
-__version__ = 1.2
+__version__ = 1.3
 
 TARGET_BITRATE = "160K"
 # Output bitrate floor (kbps). Values above 10 are treated as kbps and clamped
@@ -9,6 +9,7 @@ MIN_TARGET_BITRATE_KBPS = 160
 BASE_OUTPUT_FILENAME = "output.mp3"
 
 import argparse
+import concurrent.futures
 import logging
 import os
 import re
@@ -36,9 +37,36 @@ except ImportError as exc:  # pragma: no cover
 # python3 youtube2mp3.py -u 'YOUR_YOUTUBE_VIDEO_URL' -n
 # Or with video ID:
 # python3 youtube2mp3.py --video_id 'YOUR_YOUTUBE_VIDEO_ID' -n
+# Multiple IDs or URLs in parallel (comma or semicolon separated):
+# python3 youtube2mp3.py "id1,id2,id3;id4" -n
+# Or with -v / -u:
+# python3 youtube2mp3.py -v "id1,id2,id3;id4" -n
 # Background (returns immediately):
 # python3 youtube2mp3.py -v 'VIDEO_ID' -n -b
 # Once finished, simply deactivate the virtual environment using "deactivate"
+
+
+def extract_targets(raw_inputs):
+    """Extract and split video IDs or URLs from strings or lists.
+
+    Supports comma (,) and semicolon (;) separators:
+        'id1,id2,id3;id4' -> ['id1', 'id2', 'id3', 'id4']
+    Deduplicates identical entries while preserving order.
+    """
+    if isinstance(raw_inputs, str):
+        raw_inputs = [raw_inputs]
+    targets = []
+    seen = set()
+    for entry in raw_inputs:
+        if not entry:
+            continue
+        parts = re.split(r"[,;]+", entry)
+        for part in parts:
+            clean = part.strip().strip("'\"")
+            if clean and clean not in seen:
+                seen.add(clean)
+                targets.append(clean)
+    return targets
 
 
 def sanitize_filename(input_str):
@@ -105,18 +133,35 @@ def build_output_path(info, add_account_name=False, artist=None, video_ref=None)
     return f"output_{fallback}.mp3"
 
 
+def get_shared_cookiejar():
+    """Extract Chrome cookies once to be reused across concurrent downloads."""
+    try:
+        with yt_dlp.YoutubeDL({
+            "cookiesfrombrowser": ("chrome",),
+            "quiet": True,
+            "noprogress": True,
+            "no_warnings": True,
+        }) as ydl:
+            cj = ydl.cookiejar
+            logging.info("Extracted %d cookies from chrome", len(cj))
+            return cj
+    except Exception as exc:
+        logging.warning("Could not pre-load cookies from Chrome: %s", exc)
+        return None
+
+
 def download_youtube_audio(
     url,
     audio_quality=TARGET_BITRATE,
     add_account_name=False,
     artist=None,
+    cookiejar=None,
 ):
     """
     Single-pass download:
     1) extract_info(download=False) — one YouTube metadata fetch
     2) process_ie_result(info, download=True) — reuses the same info dict
        (no second webpage/player/API round-trip for metadata)
-    Cookies are loaded once for this YoutubeDL instance.
     """
     quality = normalize_audio_quality(audio_quality)
 
@@ -124,7 +169,6 @@ def download_youtube_audio(
     base_opts = {
         "format": "bestaudio/best",
         "noplaylist": True,
-        "cookiesfrombrowser": ("chrome",),
         "noprogress": False,
         "quiet": False,
         "no_warnings": False,
@@ -142,6 +186,11 @@ def download_youtube_audio(
         # See: https://github.com/yt-dlp/yt-dlp/wiki/EJS
         "remote_components": ["ejs:github"],
     }
+
+    if cookiejar is not None:
+        base_opts["cookiejar"] = cookiejar
+    else:
+        base_opts["cookiesfrombrowser"] = ("chrome",)
 
     with yt_dlp.YoutubeDL(base_opts) as ydl:
         # --- pass 1: metadata only (single network extraction) ---
@@ -174,8 +223,68 @@ def download_youtube_audio(
     return output_path
 
 
+def download_multiple_youtube_audio(
+    urls,
+    audio_quality=TARGET_BITRATE,
+    add_account_name=False,
+    artist=None,
+    max_workers=5,
+):
+    """Download multiple YouTube audio tracks in parallel using ThreadPoolExecutor."""
+    if not urls:
+        return []
+
+    if len(urls) == 1:
+        res = download_youtube_audio(
+            urls[0],
+            audio_quality=audio_quality,
+            add_account_name=add_account_name,
+            artist=artist,
+        )
+        return [res]
+
+    workers = min(len(urls), max_workers)
+    print(f"Starting parallel download for {len(urls)} items (max {workers} concurrent)...")
+    cookiejar = get_shared_cookiejar()
+
+    successful = []
+    failed = []
+
+    def _worker(target):
+        try:
+            out = download_youtube_audio(
+                target,
+                audio_quality=audio_quality,
+                add_account_name=add_account_name,
+                artist=artist,
+                cookiejar=cookiejar,
+            )
+            return (target, out, None)
+        except Exception as exc:
+            return (target, None, exc)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as executor:
+        futures = {executor.submit(_worker, u): u for u in urls}
+        for future in concurrent.futures.as_completed(futures):
+            target, out, err = future.result()
+            if err is None:
+                successful.append(out)
+                print(f"[✓] Completed: {target} -> {out}")
+            else:
+                failed.append((target, err))
+                print(f"[✗] Failed: {target} -> {err}")
+
+    print(f"\nBatch download finished: {len(successful)}/{len(urls)} succeeded.")
+    if failed:
+        print("Failed downloads:")
+        for target, err in failed:
+            print(f"  - {target}: {err}")
+
+    return successful
+
+
 def _background_log_path(video_id_or_url):
-    safe = sanitize_filename(video_id_or_url) or "download"
+    safe = sanitize_filename(str(video_id_or_url)) or "download"
     safe = re.sub(r"\s+", "_", safe)[:80]
     return f"youtube2mp3_{safe}.log"
 
@@ -188,24 +297,19 @@ def run_in_background(argv_without_background):
     script = str(Path(__file__).resolve())
     cmd = [sys.executable, script, *argv_without_background]
 
-    # Derive a stable-ish log name from -v/-u if present.
+    # Derive a stable-ish log name from -v/-u or positional arguments if present.
     video_ref = "download"
-    if "-v" in argv_without_background:
-        i = argv_without_background.index("-v")
-        if i + 1 < len(argv_without_background):
-            video_ref = argv_without_background[i + 1]
-    elif "--video_id" in argv_without_background:
-        i = argv_without_background.index("--video_id")
-        if i + 1 < len(argv_without_background):
-            video_ref = argv_without_background[i + 1]
-    elif "-u" in argv_without_background:
-        i = argv_without_background.index("-u")
-        if i + 1 < len(argv_without_background):
-            video_ref = argv_without_background[i + 1]
-    elif "--url" in argv_without_background:
-        i = argv_without_background.index("--url")
-        if i + 1 < len(argv_without_background):
-            video_ref = argv_without_background[i + 1]
+    for flag in ("-v", "--video_id", "-u", "--url"):
+        if flag in argv_without_background:
+            i = argv_without_background.index(flag)
+            if i + 1 < len(argv_without_background):
+                video_ref = argv_without_background[i + 1]
+                break
+    else:
+        for arg in argv_without_background:
+            if not arg.startswith("-"):
+                video_ref = arg
+                break
 
     log_path = _background_log_path(video_ref)
     log_file = open(log_path, "w", encoding="utf-8")  # noqa: SIM115 — kept open for child
@@ -240,18 +344,25 @@ def _strip_background_flags(argv):
 # Options that take a value, and every flag we know about.
 _VALUE_OPTIONS = {"-u", "--url", "-v", "--video_id", "-q", "--audio_quality", "-a", "--artist"}
 _KNOWN_FLAGS = _VALUE_OPTIONS | {"-n", "--add_account_name", "-b", "--background", "-h", "--help"}
+_KNOWN_PREFIXES = tuple(f + "=" for f in _VALUE_OPTIONS)
 
 
 def _normalize_dashed_values(argv):
-    """Allow option values that start with a dash (e.g. video IDs like ``-c9NX1NCp1s``).
+    """Allow option values and positional arguments that start with a dash.
 
     argparse refuses to consume a token that looks like an option as another
     option's value, which breaks IDs beginning with ``-``. We rewrite
-    ``-v -c9NX1NCp1s`` into ``-v=-c9NX1NCp1s`` (a form argparse accepts), but
-    only when the following token is not itself a known flag.
+    ``-v -c9NX1NCp1s`` into ``-v=-c9NX1NCp1s`` (a form argparse accepts).
+    If a bare positional target begins with ``-`` without ``-v``, we rewrite
+    it into ``-v=<target>``.
     """
     normalized = []
     i = 0
+    has_target = any(
+        a in {"-u", "--url", "-v", "--video_id"}
+        or a.startswith(("-u=", "--url=", "-v=", "--video_id="))
+        for a in argv
+    )
     while i < len(argv):
         arg = argv[i]
         if arg in _VALUE_OPTIONS and i + 1 < len(argv):
@@ -260,6 +371,16 @@ def _normalize_dashed_values(argv):
                 normalized.append(f"{arg}={nxt}")
                 i += 2
                 continue
+        elif (
+            arg.startswith("-")
+            and arg not in _KNOWN_FLAGS
+            and not arg.startswith(_KNOWN_PREFIXES)
+            and not has_target
+        ):
+            normalized.append(f"-v={arg}")
+            has_target = True
+            i += 1
+            continue
         normalized.append(arg)
         i += 1
     return normalized
@@ -269,11 +390,26 @@ def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
 
     parser = argparse.ArgumentParser(
-        description="Download YouTube video audio and convert to MP3 (single-pass)."
+        description="Download YouTube video audio and convert to MP3 (supports parallel batch downloads)."
     )
-    group = parser.add_mutually_exclusive_group(required=True)
-    group.add_argument("-u", "--url", type=str, help="The URL of the YouTube video")
-    group.add_argument("-v", "--video_id", type=str, help="The ID of the YouTube video")
+    group = parser.add_mutually_exclusive_group(required=False)
+    group.add_argument(
+        "-u",
+        "--url",
+        type=str,
+        help="The URL(s) of the YouTube video(s) (comma/semicolon-separated for multiple)",
+    )
+    group.add_argument(
+        "-v",
+        "--video_id",
+        type=str,
+        help="The ID(s) of the YouTube video(s) (comma/semicolon-separated for multiple)",
+    )
+    parser.add_argument(
+        "positional_targets",
+        nargs="*",
+        help="YouTube video ID(s) or URL(s) (can also be comma/semicolon-separated)",
+    )
     parser.add_argument(
         "-q",
         "--audio_quality",
@@ -307,10 +443,20 @@ def main(argv=None):
         run_in_background(child_argv)
         return
 
-    video_id_or_url = args.url if args.url else args.video_id
+    raw_inputs = []
+    if args.url:
+        raw_inputs.append(args.url)
+    if args.video_id:
+        raw_inputs.append(args.video_id)
+    if args.positional_targets:
+        raw_inputs.extend(args.positional_targets)
 
-    download_youtube_audio(
-        video_id_or_url,
+    targets = extract_targets(raw_inputs)
+    if not targets:
+        parser.error("No YouTube video ID or URL provided (use -v, -u, or positional argument).")
+
+    download_multiple_youtube_audio(
+        targets,
         audio_quality=args.audio_quality,
         add_account_name=args.add_account_name,
         artist=args.artist,
@@ -323,3 +469,4 @@ if __name__ == "__main__":
         format="%(asctime)s - %(funcName)s - %(levelname)s - %(message)s",
     )
     main()
+

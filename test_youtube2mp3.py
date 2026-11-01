@@ -51,6 +51,58 @@ class MainArgumentParsingTests(unittest.TestCase):
         self.assertEqual(captured["video_ref"], "-c9NX1NCp1s")
         self.assertTrue(captured["add_account_name"])
 
+    def test_main_accepts_multiple_ids_with_dash_v_and_flag_n(self):
+        calls = []
+
+        def fake_download(video_ref, **kwargs):
+            calls.append((video_ref, kwargs))
+            return f"{video_ref}.mp3"
+
+        with mock.patch.object(y, "get_shared_cookiejar", return_value=None):
+            with mock.patch.object(y, "download_youtube_audio", fake_download):
+                y.main(["-v", "id1,id2,id3;id4", "-n"])
+
+        self.assertEqual(len(calls), 4)
+        downloaded_ids = [c[0] for c in calls]
+        self.assertEqual(set(downloaded_ids), {"id1", "id2", "id3", "id4"})
+        for _, kwargs in calls:
+            self.assertTrue(kwargs.get("add_account_name"))
+
+    def test_main_accepts_positional_multiple_ids_with_flag_n(self):
+        calls = []
+
+        def fake_download(video_ref, **kwargs):
+            calls.append((video_ref, kwargs))
+            return f"{video_ref}.mp3"
+
+        with mock.patch.object(y, "get_shared_cookiejar", return_value=None):
+            with mock.patch.object(y, "download_youtube_audio", fake_download):
+                y.main(["id1,id2,id3;id4", "-n"])
+
+        self.assertEqual(len(calls), 4)
+        downloaded_ids = [c[0] for c in calls]
+        self.assertEqual(set(downloaded_ids), {"id1", "id2", "id3", "id4"})
+        for _, kwargs in calls:
+            self.assertTrue(kwargs.get("add_account_name"))
+
+
+class ExtractTargetsTests(unittest.TestCase):
+    def test_splits_comma_and_semicolon(self):
+        targets = y.extract_targets("id1,id2,id3;id4")
+        self.assertEqual(targets, ["id1", "id2", "id3", "id4"])
+
+    def test_handles_whitespace_and_quotes(self):
+        targets = y.extract_targets('"id1", "id2" ; \'id3\'')
+        self.assertEqual(targets, ["id1", "id2", "id3"])
+
+    def test_deduplicates_and_preserves_order(self):
+        targets = y.extract_targets("id1,id2,id1;id3")
+        self.assertEqual(targets, ["id1", "id2", "id3"])
+
+    def test_handles_list_of_strings(self):
+        targets = y.extract_targets(["id1,id2", "id3;id4"])
+        self.assertEqual(targets, ["id1", "id2", "id3", "id4"])
+
 
 if __name__ == "__main__":
     unittest.main()
