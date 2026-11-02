@@ -85,6 +85,60 @@ class MainArgumentParsingTests(unittest.TestCase):
         for _, kwargs in calls:
             self.assertTrue(kwargs.get("add_account_name"))
 
+    def test_main_accepts_invert_flag(self):
+        captured = {}
+
+        def fake_download(video_ref, **kwargs):
+            captured["video_ref"] = video_ref
+            captured.update(kwargs)
+
+        with mock.patch.object(y, "download_youtube_audio", fake_download):
+            y.main(["-v", "lzjuW73W644", "-i"])
+
+        self.assertEqual(captured["video_ref"], "lzjuW73W644")
+        self.assertTrue(captured["invert"])
+
+    def test_main_accepts_long_invert_flag(self):
+        captured = {}
+
+        def fake_download(video_ref, **kwargs):
+            captured["video_ref"] = video_ref
+            captured.update(kwargs)
+
+        with mock.patch.object(y, "download_youtube_audio", fake_download):
+            y.main(["-v", "lzjuW73W644", "--invert"])
+
+        self.assertEqual(captured["video_ref"], "lzjuW73W644")
+        self.assertTrue(captured["invert"])
+
+
+class InvertTitleTests(unittest.TestCase):
+    def test_invert_title_parts_swaps_around_spaced_dash(self):
+        self.assertEqual(
+            y.invert_title_parts("ODNOGO ULTRAFUNK - VaporVice, SVBE"),
+            "VaporVice, SVBE - ODNOGO ULTRAFUNK",
+        )
+
+    def test_invert_title_parts_preserves_hyphenated_words_when_spaced_dash_present(self):
+        self.assertEqual(
+            y.invert_title_parts("Lo-Fi Beats - Some Artist"),
+            "Some Artist - Lo-Fi Beats",
+        )
+
+    def test_build_output_path_with_invert_true(self):
+        info = {"title": "ODNOGO ULTRAFUNK - VaporVice, SVBE"}
+        self.assertEqual(
+            y.build_output_path(info, invert=True),
+            "VaporVice, SVBE - ODNOGO ULTRAFUNK.mp3",
+        )
+
+    def test_build_output_path_with_invert_false(self):
+        info = {"title": "ODNOGO ULTRAFUNK - VaporVice, SVBE"}
+        self.assertEqual(
+            y.build_output_path(info, invert=False),
+            "ODNOGO ULTRAFUNK - VaporVice, SVBE.mp3",
+        )
+
 
 class ExtractTargetsTests(unittest.TestCase):
     def test_splits_comma_and_semicolon(self):

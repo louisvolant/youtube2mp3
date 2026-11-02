@@ -82,6 +82,7 @@ python3 youtube2mp3.py -v "id1,id2,id3;id4" -n
 | `-v` / `--video_id` | Video ID only |
 | `-a` / `--artist` | Prepend a manual artist name to the filename |
 | `-n` / `--add_account_name` | Prepend the YouTube channel name |
+| `-i` / `--invert` | Invert the two parts of the video title (e.g. `Title - Artist` $\rightarrow$ `Artist - Title`) |
 | `-q` / `--audio_quality` | MP3 bitrate (default/minimum: `160K`) |
 | `-b` / `--background` | Start download in background and return immediately |
 
@@ -103,6 +104,12 @@ With video ID, channel name in filename, and custom quality:
 
 ```bash
 python3 youtube2mp3.py -v "VIDEO_ID" -n -q 192K
+```
+
+Invert title and artist parts (e.g. `ODNOGO ULTRAFUNK - VaporVice, SVBE` $\rightarrow$ `VaporVice, SVBE - ODNOGO ULTRAFUNK.mp3`):
+
+```bash
+python3 youtube2mp3.py -v "VIDEO_ID" -i
 ```
 
 ### Background mode

@@ -41,6 +41,8 @@ except ImportError as exc:  # pragma: no cover
 # python3 youtube2mp3.py "id1,id2,id3;id4" -n
 # Or with -v / -u:
 # python3 youtube2mp3.py -v "id1,id2,id3;id4" -n
+# Invert title and artist (e.g. "Title - Artist" -> "Artist - Title"):
+# python3 youtube2mp3.py -v 'VIDEO_ID' -i
 # Background (returns immediately):
 # python3 youtube2mp3.py -v 'VIDEO_ID' -n -b
 # Once finished, simply deactivate the virtual environment using "deactivate"
@@ -103,9 +105,35 @@ def normalize_audio_quality(audio_quality):
     return value
 
 
-def build_output_path(info, add_account_name=False, artist=None, video_ref=None):
+def invert_title_parts(title):
+    """Swap the two parts of a 'Title - Artist' string around its separator.
+
+    Prefers splitting on a spaced dash (' - ', ' – ', ' — ') so hyphenated
+    words are preserved, falling back to any dash if no spaced dash is present.
+    """
+    if not title:
+        return ""
+    parts = re.split(r"\s+[-–—]\s+", title, maxsplit=1)
+    if len(parts) == 2 and parts[0].strip() and parts[1].strip():
+        return f"{parts[1].strip()} - {parts[0].strip()}"
+    parts = re.split(r"[-–—]", title, maxsplit=1)
+    if len(parts) == 2 and parts[0].strip() and parts[1].strip():
+        return f"{parts[1].strip()} - {parts[0].strip()}"
+    return title
+
+
+def build_output_path(
+    info,
+    add_account_name=False,
+    artist=None,
+    invert=False,
+    video_ref=None,
+):
     """Build the final .mp3 path from extracted metadata (no extra network calls)."""
     title = sanitize_filename(info.get("title") or "")
+    if invert and title:
+        title = invert_title_parts(title)
+
     filename_parts = []
 
     if add_account_name:
@@ -155,6 +183,7 @@ def download_youtube_audio(
     audio_quality=TARGET_BITRATE,
     add_account_name=False,
     artist=None,
+    invert=False,
     cookiejar=None,
 ):
     """
@@ -208,6 +237,7 @@ def download_youtube_audio(
             info,
             add_account_name=add_account_name,
             artist=artist,
+            invert=invert,
             video_ref=url,
         )
         # Stem only; %(ext)s is filled by yt-dlp then replaced by ExtractAudio (mp3)
@@ -228,6 +258,7 @@ def download_multiple_youtube_audio(
     audio_quality=TARGET_BITRATE,
     add_account_name=False,
     artist=None,
+    invert=False,
     max_workers=5,
 ):
     """Download multiple YouTube audio tracks in parallel using ThreadPoolExecutor."""
@@ -240,6 +271,7 @@ def download_multiple_youtube_audio(
             audio_quality=audio_quality,
             add_account_name=add_account_name,
             artist=artist,
+            invert=invert,
         )
         return [res]
 
@@ -257,6 +289,7 @@ def download_multiple_youtube_audio(
                 audio_quality=audio_quality,
                 add_account_name=add_account_name,
                 artist=artist,
+                invert=invert,
                 cookiejar=cookiejar,
             )
             return (target, out, None)
@@ -343,7 +376,16 @@ def _strip_background_flags(argv):
 
 # Options that take a value, and every flag we know about.
 _VALUE_OPTIONS = {"-u", "--url", "-v", "--video_id", "-q", "--audio_quality", "-a", "--artist"}
-_KNOWN_FLAGS = _VALUE_OPTIONS | {"-n", "--add_account_name", "-b", "--background", "-h", "--help"}
+_KNOWN_FLAGS = _VALUE_OPTIONS | {
+    "-n",
+    "--add_account_name",
+    "-i",
+    "--invert",
+    "-b",
+    "--background",
+    "-h",
+    "--help",
+}
 _KNOWN_PREFIXES = tuple(f + "=" for f in _VALUE_OPTIONS)
 
 
@@ -429,6 +471,12 @@ def main(argv=None):
         help="Prepend the YouTube account/channel name to the filename",
     )
     parser.add_argument(
+        "-i",
+        "--invert",
+        action="store_true",
+        help="Invert the two parts of the video title (e.g. 'Title - Artist' -> 'Artist - Title')",
+    )
+    parser.add_argument(
         "-b",
         "--background",
         action="store_true",
@@ -460,6 +508,7 @@ def main(argv=None):
         audio_quality=args.audio_quality,
         add_account_name=args.add_account_name,
         artist=args.artist,
+        invert=args.invert,
     )
 
 
