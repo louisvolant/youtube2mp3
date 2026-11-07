@@ -111,6 +111,53 @@ class MainArgumentParsingTests(unittest.TestCase):
         self.assertEqual(captured["video_ref"], "lzjuW73W644")
         self.assertTrue(captured["invert"])
 
+    def test_main_does_not_load_cookies_by_default(self):
+        captured = {}
+
+        def fake_download(video_ref, **kwargs):
+            captured["video_ref"] = video_ref
+            captured.update(kwargs)
+
+        with mock.patch.object(y, "get_shared_cookiejar") as mock_cookies:
+            with mock.patch.object(y, "download_youtube_audio", fake_download):
+                y.main(["-v", "lzjuW73W644"])
+
+        mock_cookies.assert_not_called()
+        self.assertIsNone(captured.get("cookies_from_browser"))
+        self.assertIsNone(captured.get("cookiejar"))
+
+    def test_main_accepts_bare_cookies_flag_defaults_to_chrome(self):
+        captured = {}
+
+        def fake_download(video_ref, **kwargs):
+            captured["video_ref"] = video_ref
+            captured.update(kwargs)
+
+        fake_jar = mock.MagicMock()
+        with mock.patch.object(y, "get_shared_cookiejar", return_value=fake_jar) as mock_cookies:
+            with mock.patch.object(y, "download_youtube_audio", fake_download):
+                y.main(["-v", "lzjuW73W644", "-c"])
+
+        mock_cookies.assert_called_once_with("chrome")
+        self.assertEqual(captured.get("cookies_from_browser"), "chrome")
+        self.assertEqual(captured.get("cookiejar"), fake_jar)
+
+    def test_main_accepts_cookies_flag_with_browser_name(self):
+        captured = {}
+
+        def fake_download(video_ref, **kwargs):
+            captured["video_ref"] = video_ref
+            captured.update(kwargs)
+
+        fake_jar = mock.MagicMock()
+        with mock.patch.object(y, "get_shared_cookiejar", return_value=fake_jar) as mock_cookies:
+            with mock.patch.object(y, "download_youtube_audio", fake_download):
+                y.main(["-v", "lzjuW73W644", "--cookies-from-browser", "firefox"])
+
+        mock_cookies.assert_called_once_with("firefox")
+        self.assertEqual(captured.get("cookies_from_browser"), "firefox")
+        self.assertEqual(captured.get("cookiejar"), fake_jar)
+
 
 class InvertTitleTests(unittest.TestCase):
     def test_invert_title_parts_swaps_around_spaced_dash(self):

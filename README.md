@@ -9,7 +9,8 @@ Python3 tool to download audio from a YouTube video and convert it to MP3.
 - Python 3
 - [ffmpeg](https://ffmpeg.org/) (required for MP3 conversion)
 - Python packages from `requirements.txt` (mainly `yt-dlp`)
-- Google Chrome installed (cookies are read from the Chrome profile)
+- [Deno](https://deno.com/) (recommended JS challenge solver runtime for yt-dlp)
+- Optional: a web browser (e.g. Google Chrome or Firefox) if passing `-c` / `--cookies-from-browser` for age-restricted videos
 
 ```bash
 python3 -m venv myenv
@@ -25,7 +26,7 @@ pip install -U yt-dlp
 python3 -m pip install -U --pre "yt-dlp[default]"
 ```
 
-## How it works (v1.3)
+## How it works (v1.4)
 
 The script uses the **yt-dlp Python API** in a single pass:
 
@@ -34,8 +35,9 @@ The script uses the **yt-dlp Python API** in a single pass:
 3. Download + MP3 conversion, **reusing** the same metadata
 4. Parallel batch downloads when passing multiple comma- or semicolon-separated IDs/URLs
 
-Chrome cookies are loaded once per run (and shared across concurrent threads). This replaces the old design that
-spawned 2–3 separate `yt-dlp` CLI processes.
+Downloads run in anonymous guest mode with Deno JS challenge solving (EJS) by default,
+avoiding YouTube's account-bound PO Token HTTP 403 Forbidden errors. Browser cookies
+are opt-in via `-c` / `--cookies-from-browser` for videos that strictly require authentication.
 
 ## How to execute
 
@@ -83,6 +85,7 @@ python3 youtube2mp3.py -v "id1,id2,id3;id4" -n
 | `-a` / `--artist` | Prepend a manual artist name to the filename |
 | `-n` / `--add_account_name` | Prepend the YouTube channel name |
 | `-i` / `--invert` | Invert the two parts of the video title (e.g. `Title - Artist` $\rightarrow$ `Artist - Title`) |
+| `-c` / `--cookies-from-browser` | Optional: extract cookies from browser (default: `chrome`) for age-restricted videos |
 | `-q` / `--audio_quality` | MP3 bitrate (default/minimum: `160K`) |
 | `-b` / `--background` | Start download in background and return immediately |
 
@@ -110,6 +113,14 @@ Invert title and artist parts (e.g. `ODNOGO ULTRAFUNK - VaporVice, SVBE` $\right
 
 ```bash
 python3 youtube2mp3.py -v "VIDEO_ID" -i
+```
+
+With browser cookies (only needed for age-restricted or private videos):
+
+```bash
+python3 youtube2mp3.py -v "VIDEO_ID" -c
+# or specifying another browser:
+python3 youtube2mp3.py -v "VIDEO_ID" -c firefox
 ```
 
 ### Background mode

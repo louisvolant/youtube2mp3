@@ -1,6 +1,6 @@
 #!/usr/local/bin/python3
 __author__ = 'Louis Volant'
-__version__ = 1.3
+__version__ = 1.4
 
 TARGET_BITRATE = "160K"
 # Output bitrate floor (kbps). Values above 10 are treated as kbps and clamped
@@ -43,6 +43,8 @@ except ImportError as exc:  # pragma: no cover
 # python3 youtube2mp3.py -v "id1,id2,id3;id4" -n
 # Invert title and artist (e.g. "Title - Artist" -> "Artist - Title"):
 # python3 youtube2mp3.py -v 'VIDEO_ID' -i
+# Optional browser cookies (only if needed, e.g. for age-restricted videos):
+# python3 youtube2mp3.py -v 'VIDEO_ID' -c
 # Background (returns immediately):
 # python3 youtube2mp3.py -v 'VIDEO_ID' -n -b
 # Once finished, simply deactivate the virtual environment using "deactivate"
@@ -161,20 +163,22 @@ def build_output_path(
     return f"output_{fallback}.mp3"
 
 
-def get_shared_cookiejar():
-    """Extract Chrome cookies once to be reused across concurrent downloads."""
+def get_shared_cookiejar(browser="chrome"):
+    """Extract browser cookies once to be reused across concurrent downloads."""
+    if not browser:
+        return None
     try:
         with yt_dlp.YoutubeDL({
-            "cookiesfrombrowser": ("chrome",),
+            "cookiesfrombrowser": (browser,),
             "quiet": True,
             "noprogress": True,
             "no_warnings": True,
         }) as ydl:
             cj = ydl.cookiejar
-            logging.info("Extracted %d cookies from chrome", len(cj))
+            logging.info("Extracted %d cookies from %s", len(cj), browser)
             return cj
     except Exception as exc:
-        logging.warning("Could not pre-load cookies from Chrome: %s", exc)
+        logging.warning("Could not pre-load cookies from %s: %s", browser, exc)
         return None
 
 
@@ -185,6 +189,7 @@ def download_youtube_audio(
     artist=None,
     invert=False,
     cookiejar=None,
+    cookies_from_browser=None,
 ):
     """
     Single-pass download:
@@ -218,8 +223,8 @@ def download_youtube_audio(
 
     if cookiejar is not None:
         base_opts["cookiejar"] = cookiejar
-    else:
-        base_opts["cookiesfrombrowser"] = ("chrome",)
+    elif cookies_from_browser:
+        base_opts["cookiesfrombrowser"] = (cookies_from_browser,)
 
     with yt_dlp.YoutubeDL(base_opts) as ydl:
         # --- pass 1: metadata only (single network extraction) ---
@@ -259,11 +264,14 @@ def download_multiple_youtube_audio(
     add_account_name=False,
     artist=None,
     invert=False,
+    cookies_from_browser=None,
     max_workers=5,
 ):
     """Download multiple YouTube audio tracks in parallel using ThreadPoolExecutor."""
     if not urls:
         return []
+
+    cookiejar = get_shared_cookiejar(cookies_from_browser) if cookies_from_browser else None
 
     if len(urls) == 1:
         res = download_youtube_audio(
@@ -272,12 +280,13 @@ def download_multiple_youtube_audio(
             add_account_name=add_account_name,
             artist=artist,
             invert=invert,
+            cookiejar=cookiejar,
+            cookies_from_browser=cookies_from_browser,
         )
         return [res]
 
     workers = min(len(urls), max_workers)
     print(f"Starting parallel download for {len(urls)} items (max {workers} concurrent)...")
-    cookiejar = get_shared_cookiejar()
 
     successful = []
     failed = []
@@ -291,6 +300,7 @@ def download_multiple_youtube_audio(
                 artist=artist,
                 invert=invert,
                 cookiejar=cookiejar,
+                cookies_from_browser=cookies_from_browser,
             )
             return (target, out, None)
         except Exception as exc:
@@ -381,6 +391,9 @@ _KNOWN_FLAGS = _VALUE_OPTIONS | {
     "--add_account_name",
     "-i",
     "--invert",
+    "-c",
+    "--cookies_from_browser",
+    "--cookies-from-browser",
     "-b",
     "--background",
     "-h",
@@ -477,6 +490,17 @@ def main(argv=None):
         help="Invert the two parts of the video title (e.g. 'Title - Artist' -> 'Artist - Title')",
     )
     parser.add_argument(
+        "-c",
+        "--cookies_from_browser",
+        "--cookies-from-browser",
+        metavar="BROWSER",
+        nargs="?",
+        const="chrome",
+        default=None,
+        dest="cookies_from_browser",
+        help="Extract cookies from browser (e.g. 'chrome', 'firefox'). Optional; only use when needed for age-restricted or private videos.",
+    )
+    parser.add_argument(
         "-b",
         "--background",
         action="store_true",
@@ -509,6 +533,7 @@ def main(argv=None):
         add_account_name=args.add_account_name,
         artist=args.artist,
         invert=args.invert,
+        cookies_from_browser=args.cookies_from_browser,
     )
 
 
