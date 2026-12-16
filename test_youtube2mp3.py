@@ -118,13 +118,13 @@ class MainArgumentParsingTests(unittest.TestCase):
             captured["video_ref"] = video_ref
             captured.update(kwargs)
 
-        with mock.patch.object(y, "get_shared_cookiejar") as mock_cookies:
+        with mock.patch.object(y, "_export_shared_cookiefile") as mock_cookies:
             with mock.patch.object(y, "download_youtube_audio", fake_download):
                 y.main(["-v", "lzjuW73W644"])
 
         mock_cookies.assert_not_called()
         self.assertIsNone(captured.get("cookies_from_browser"))
-        self.assertIsNone(captured.get("cookiejar"))
+        self.assertIsNone(captured.get("cookiefile"))
 
     def test_main_accepts_bare_cookies_flag_defaults_to_chrome(self):
         captured = {}
@@ -133,14 +133,10 @@ class MainArgumentParsingTests(unittest.TestCase):
             captured["video_ref"] = video_ref
             captured.update(kwargs)
 
-        fake_jar = mock.MagicMock()
-        with mock.patch.object(y, "get_shared_cookiejar", return_value=fake_jar) as mock_cookies:
-            with mock.patch.object(y, "download_youtube_audio", fake_download):
-                y.main(["-v", "lzjuW73W644", "-c"])
+        with mock.patch.object(y, "download_youtube_audio", fake_download):
+            y.main(["-v", "lzjuW73W644", "-c"])
 
-        mock_cookies.assert_called_once_with("chrome")
         self.assertEqual(captured.get("cookies_from_browser"), "chrome")
-        self.assertEqual(captured.get("cookiejar"), fake_jar)
 
     def test_main_accepts_cookies_flag_with_browser_name(self):
         captured = {}
@@ -149,14 +145,61 @@ class MainArgumentParsingTests(unittest.TestCase):
             captured["video_ref"] = video_ref
             captured.update(kwargs)
 
-        fake_jar = mock.MagicMock()
-        with mock.patch.object(y, "get_shared_cookiejar", return_value=fake_jar) as mock_cookies:
-            with mock.patch.object(y, "download_youtube_audio", fake_download):
-                y.main(["-v", "lzjuW73W644", "--cookies-from-browser", "firefox"])
+        with mock.patch.object(y, "download_youtube_audio", fake_download):
+            y.main(["-v", "lzjuW73W644", "--cookies-from-browser", "firefox"])
 
-        mock_cookies.assert_called_once_with("firefox")
         self.assertEqual(captured.get("cookies_from_browser"), "firefox")
-        self.assertEqual(captured.get("cookiejar"), fake_jar)
+
+    def test_batch_download_with_cookies_uses_shared_cookiefile(self):
+        calls = []
+
+        def fake_download(video_ref, **kwargs):
+            calls.append((video_ref, kwargs))
+            return f"{video_ref}.mp3"
+
+        with mock.patch.object(y, "_export_shared_cookiefile", return_value="/tmp/fake_cookies.txt") as mock_export:
+            with mock.patch.object(y.os.path, "exists", return_value=False):
+                with mock.patch.object(y, "download_youtube_audio", fake_download):
+                    y.main(["-v", "id1,id2", "-c"])
+
+        mock_export.assert_called_once_with("chrome")
+        self.assertEqual(len(calls), 2)
+        for _, kwargs in calls:
+            self.assertEqual(kwargs.get("cookiefile"), "/tmp/fake_cookies.txt")
+            self.assertIsNone(kwargs.get("cookies_from_browser"))
+
+    def test_download_retries_with_chrome_cookies_on_age_restricted_error(self):
+        opts_seen = []
+
+        class FakeYDL:
+            def __init__(self, opts):
+                self.opts = opts
+                self.params = dict(opts)
+                opts_seen.append(opts)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def extract_info(self, url, download=False):
+                if "cookiesfrombrowser" not in self.opts:
+                    raise y.yt_dlp.utils.DownloadError(
+                        "ERROR: [youtube] yBkqbO82CKg: Sign in to confirm your age."
+                    )
+                return {"title": "Test Track"}
+
+            def process_ie_result(self, info, download=True):
+                return info
+
+        with mock.patch.object(y.yt_dlp, "YoutubeDL", FakeYDL):
+            out = y.download_youtube_audio("yBkqbO82CKg")
+
+        self.assertEqual(out, "Test Track.mp3")
+        self.assertEqual(len(opts_seen), 2)
+        self.assertNotIn("cookiesfrombrowser", opts_seen[0])
+        self.assertEqual(opts_seen[1].get("cookiesfrombrowser"), ("chrome",))
 
 
 class InvertTitleTests(unittest.TestCase):

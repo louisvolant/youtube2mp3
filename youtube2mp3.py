@@ -15,6 +15,7 @@ import os
 import re
 import sys
 import subprocess
+import tempfile
 from pathlib import Path
 
 try:
@@ -182,13 +183,47 @@ def get_shared_cookiejar(browser="chrome"):
         return None
 
 
+def _export_shared_cookiefile(browser="chrome"):
+    """Extract browser cookies once into a temporary Netscape cookie file."""
+    cj = get_shared_cookiejar(browser)
+    if cj is None:
+        return None
+    tmp = tempfile.NamedTemporaryFile(
+        mode="w", suffix=".txt", prefix="yt2mp3_cookies_", delete=False
+    )
+    tmp_path = tmp.name
+    tmp.close()
+    try:
+        cj.save(tmp_path, ignore_discard=True, ignore_expires=True)
+        return tmp_path
+    except Exception as exc:
+        logging.warning("Could not save shared cookies to temp file: %s", exc)
+        if os.path.exists(tmp_path):
+            os.unlink(tmp_path)
+        return None
+
+
+def _is_auth_required_error(exc):
+    """Return True if yt-dlp failed because YouTube requires authentication/age check."""
+    msg = str(exc).lower()
+    return any(
+        needle in msg
+        for needle in (
+            "sign in to confirm your age",
+            "age-restricted",
+            "use --cookies-from-browser",
+            "sign in to confirm you",
+        )
+    )
+
+
 def download_youtube_audio(
     url,
     audio_quality=TARGET_BITRATE,
     add_account_name=False,
     artist=None,
     invert=False,
-    cookiejar=None,
+    cookiefile=None,
     cookies_from_browser=None,
 ):
     """
@@ -221,38 +256,54 @@ def download_youtube_audio(
         "remote_components": ["ejs:github"],
     }
 
-    if cookiejar is not None:
-        base_opts["cookiejar"] = cookiejar
+    if cookiefile:
+        base_opts["cookiefile"] = cookiefile
     elif cookies_from_browser:
         base_opts["cookiesfrombrowser"] = (cookies_from_browser,)
 
-    with yt_dlp.YoutubeDL(base_opts) as ydl:
-        # --- pass 1: metadata only (single network extraction) ---
-        info = ydl.extract_info(url, download=False)
-        if not info:
-            raise RuntimeError(f"No metadata returned for {url}")
-
-        # Playlists should not happen with noplaylist, but be defensive.
-        if info.get("_type") == "playlist" and info.get("entries"):
-            info = next((e for e in info["entries"] if e), None)
+    try:
+        with yt_dlp.YoutubeDL(base_opts) as ydl:
+            # --- pass 1: metadata only (single network extraction) ---
+            info = ydl.extract_info(url, download=False)
             if not info:
-                raise RuntimeError(f"Empty playlist result for {url}")
+                raise RuntimeError(f"No metadata returned for {url}")
 
-        output_path = build_output_path(
-            info,
-            add_account_name=add_account_name,
-            artist=artist,
-            invert=invert,
-            video_ref=url,
-        )
-        # Stem only; %(ext)s is filled by yt-dlp then replaced by ExtractAudio (mp3)
-        stem = str(Path(output_path).with_suffix(""))
-        ydl.params["outtmpl"] = {"default": f"{stem}.%(ext)s"}
+            # Playlists should not happen with noplaylist, but be defensive.
+            if info.get("_type") == "playlist" and info.get("entries"):
+                info = next((e for e in info["entries"] if e), None)
+                if not info:
+                    raise RuntimeError(f"Empty playlist result for {url}")
 
-        logging.info("Processing: %s and storing to %s", url, output_path)
+            output_path = build_output_path(
+                info,
+                add_account_name=add_account_name,
+                artist=artist,
+                invert=invert,
+                video_ref=url,
+            )
+            # Stem only; %(ext)s is filled by yt-dlp then replaced by ExtractAudio (mp3)
+            stem = str(Path(output_path).with_suffix(""))
+            ydl.params["outtmpl"] = {"default": f"{stem}.%(ext)s"}
 
-        # --- pass 2: download using already-extracted info (no re-fetch) ---
-        ydl.process_ie_result(info, download=True)
+            logging.info("Processing: %s and storing to %s", url, output_path)
+
+            # --- pass 2: download using already-extracted info (no re-fetch) ---
+            ydl.process_ie_result(info, download=True)
+    except yt_dlp.utils.DownloadError as exc:
+        if not cookiefile and not cookies_from_browser and _is_auth_required_error(exc):
+            logging.info(
+                "Authentication required for %s; retrying with Chrome browser cookies...",
+                url,
+            )
+            return download_youtube_audio(
+                url,
+                audio_quality=audio_quality,
+                add_account_name=add_account_name,
+                artist=artist,
+                invert=invert,
+                cookies_from_browser="chrome",
+            )
+        raise
 
     print(f"Audio has been downloaded and converted to {output_path}")
     return output_path
@@ -271,8 +322,6 @@ def download_multiple_youtube_audio(
     if not urls:
         return []
 
-    cookiejar = get_shared_cookiejar(cookies_from_browser) if cookies_from_browser else None
-
     if len(urls) == 1:
         res = download_youtube_audio(
             urls[0],
@@ -280,7 +329,6 @@ def download_multiple_youtube_audio(
             add_account_name=add_account_name,
             artist=artist,
             invert=invert,
-            cookiejar=cookiejar,
             cookies_from_browser=cookies_from_browser,
         )
         return [res]
@@ -288,6 +336,9 @@ def download_multiple_youtube_audio(
     workers = min(len(urls), max_workers)
     print(f"Starting parallel download for {len(urls)} items (max {workers} concurrent)...")
 
+    shared_cookiefile = (
+        _export_shared_cookiefile(cookies_from_browser) if cookies_from_browser else None
+    )
     successful = []
     failed = []
 
@@ -299,23 +350,27 @@ def download_multiple_youtube_audio(
                 add_account_name=add_account_name,
                 artist=artist,
                 invert=invert,
-                cookiejar=cookiejar,
-                cookies_from_browser=cookies_from_browser,
+                cookiefile=shared_cookiefile,
+                cookies_from_browser=None if shared_cookiefile else cookies_from_browser,
             )
             return (target, out, None)
         except Exception as exc:
             return (target, None, exc)
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as executor:
-        futures = {executor.submit(_worker, u): u for u in urls}
-        for future in concurrent.futures.as_completed(futures):
-            target, out, err = future.result()
-            if err is None:
-                successful.append(out)
-                print(f"[✓] Completed: {target} -> {out}")
-            else:
-                failed.append((target, err))
-                print(f"[✗] Failed: {target} -> {err}")
+    try:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as executor:
+            futures = {executor.submit(_worker, u): u for u in urls}
+            for future in concurrent.futures.as_completed(futures):
+                target, out, err = future.result()
+                if err is None:
+                    successful.append(out)
+                    print(f"[✓] Completed: {target} -> {out}")
+                else:
+                    failed.append((target, err))
+                    print(f"[✗] Failed: {target} -> {err}")
+    finally:
+        if shared_cookiefile and os.path.exists(shared_cookiefile):
+            os.unlink(shared_cookiefile)
 
     print(f"\nBatch download finished: {len(successful)}/{len(urls)} succeeded.")
     if failed:

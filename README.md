@@ -36,8 +36,9 @@ The script uses the **yt-dlp Python API** in a single pass:
 4. Parallel batch downloads when passing multiple comma- or semicolon-separated IDs/URLs
 
 Downloads run in anonymous guest mode with Deno JS challenge solving (EJS) by default,
-avoiding YouTube's account-bound PO Token HTTP 403 Forbidden errors. Browser cookies
-are opt-in via `-c` / `--cookies-from-browser` for videos that strictly require authentication.
+avoiding YouTube's account-bound PO Token HTTP 403 Forbidden errors. If YouTube reports
+that a video is age-restricted or requires sign-in, the script automatically retries with
+Chrome browser cookies (or you can pass `-c` / `--cookies-from-browser` explicitly).
 
 ## How to execute
 
